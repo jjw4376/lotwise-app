@@ -29,3 +29,18 @@ node tools/e2e/ocr-real.cjs _private/ocr [--all]                      # 실제 �
 | `inputs.cjs` | 현재가·미리 계산·직접 입력에 이상한 값(문자, 음수, 0, 소수, 아주 큰 수, 먼 미래 날짜), 390px·1280px 가로 넘침 |
 
 실패하면 `out/` 폴더에 그 순간의 화면이 저장된다. 409 응답 기록은 초과 매도·취소 막힘을 일부러 시험한 것이라 정상이다.
+
+## README 화면 다시 찍기
+
+`capture-docs.cjs`는 저장소 README에 넣는 화면(PNG)과 동작 영상(GIF)을 `docs/screenshots/`에 만든다. 계산 서버와 `npm run dev`를 띄운 뒤 저장소 맨 위에서 돌린다 (PowerShell).
+
+```powershell
+npm i --no-save playwright ffmpeg-static
+node node_modules/ffmpeg-static/install.js   # npm이 설치 스크립트를 막으면 ffmpeg를 직접 받는다
+npx playwright install chromium
+node tools/e2e/capture-docs.cjs              # 영상만 다시 찍으려면 뒤에 --gif
+```
+
+- 데이터는 예시 원장과 `sample_pdf.py`의 가짜 PDF만 쓴다. 실제 캡처나 PDF를 받는 옵션은 없다.
+- 장당 400KB, GIF 2MB를 넘으면 실패로 끝난다. 커밋하기 전에 이미지를 하나씩 열어 본다.
+- 화면이 원격 계산 서버를 쓰면 `LOTWISE_API`에 같은 주소를 넣는다. `onrender.com` 주소면 `/health`를 5초 간격으로 최대 90초까지 불러 서버가 깨어난 뒤 찍는다.

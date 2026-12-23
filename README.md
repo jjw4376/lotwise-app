@@ -1,5 +1,36 @@
 # 분할매수 손익 계산기 (LotWise)
 
+같은 종목을 여러 번 나눠 샀을 때, 매수 한 번마다의 손익을 따로 보여주는 계산기입니다.
+
+[![tests](https://github.com/jjw4376/lotwise-app/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/jjw4376/lotwise-app/actions/workflows/tests.yml)
+
+<img src="docs/screenshots/demo.gif" alt="종목을 열어 매수분별 손익을 보고, 매수 2.5주를 기록하면 새 매수분의 손익이 나타나는 동작 영상" width="300">
+
+## 화면 둘러보기
+
+공개 코드의 화면은 가짜 예시 데이터입니다. 실제 앱의 예시 모드와 숫자가 다를 수 있습니다.
+
+| | | |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/01-intro.png" alt="첫 화면: 매수분 세 개의 손익 막대 그림과 시작 버튼" width="240"><br>**첫 화면**<br>매수분마다 손익이 다르다는 것을 그림으로 설명 | <img src="docs/screenshots/02-asset-list.png" alt="예시 모드의 내 종목 목록: SOXL 보유 11주, 이익인 매수분 3개" width="240"><br>**내 종목 (예시 모드)**<br>보유 수량, 평가손익, 이익인 매수분 수 | <img src="docs/screenshots/03-lots.png" alt="종목 화면의 매수분별 손익 막대와 수익률 목록" width="240"><br>**매수분(LOT)별 손익**<br>현재가를 기준으로 매수 한 번마다 이익은 빨강, 손실은 파랑 |
+| <img src="docs/screenshots/04-add-trade.png" alt="거래 직접 입력 화면: 매수 2.5주, 정산금액 120,120원" width="240"><br>**거래 추가 (직접 입력)**<br>결제일·수량·정산금액. 소수 주식도 입력 | <img src="docs/screenshots/07-import-preview.png" alt="거래내역서 PDF 미리보기: 새 거래 3건과 기록 버튼" width="240"><br>**거래내역서 PDF 미리보기**<br>읽은 거래를 확인한 뒤 새 거래만 기록 | <img src="docs/screenshots/08-import-done.png" alt="거래내역서 반영 결과: 3건을 기록했다는 안내와 거래 원장" width="240"><br>**PDF 반영 결과**<br>기록한 거래가 원장에 들어간 모습 |
+| <img src="docs/screenshots/05-split-input.png" alt="분할·병합 입력 화면: 10주가 1주로 병합" width="240"><br>**분할·병합 입력 (0.7.0)**<br>가상의 10주 → 1주 병합 | <img src="docs/screenshots/06-split-result.png" alt="병합을 반영한 종목 화면: 보유 1.1주, 평균단가 578,818원" width="240"><br>**분할·병합 결과 (0.7.0)**<br>11주 → 1.1주. 원가는 그대로, 1주당 단가만 10배 | <img src="docs/screenshots/09-tax.png" alt="올해 세금 화면: 연간 실현손익과 기본공제 250만 원 막대" width="240"><br>**올해 세금**<br>연간 실현손익과 기본공제 250만 원까지 남은 금액 (참고용) |
+| <img src="docs/screenshots/10-me.png" alt="내 정보 화면: 세금 계산 방식 선택과 서비스 설명" width="240"><br>**내 정보**<br>증권사별 세금 계산 방식, 서비스 설명과 고지 |   |   |
+
+예시 모드는 읽기 전용이라, 거래를 넣는 화면과 위 영상은 같은 예시 원장을 내 기록에 넣고 찍었습니다. 화면은 [`tools/e2e/capture-docs.cjs`](tools/e2e/README.md#readme-화면-다시-찍기)로 다시 찍을 수 있습니다. 이 화면이 토스 앱에 올라가는 과정은 [앱인토스 출시 흐름](#앱인토스-출시-흐름)에 있습니다.
+
+## 첫 접속 안내
+
+계산 서버는 무료 서버(Render)라 한동안 쓰지 않으면 잠들고, **첫 요청에 최대 1분 정도** 걸릴 수 있습니다. 멈춘 것이 아니라 앱이 서버가 깨어나기를 기다리는 중이며, 한 번 깨어난 뒤에는 빨라집니다.
+
+기다리는 시간이 3초를 넘으면 앱 위쪽에 아래 안내가 뜹니다. 끝내 연결하지 못하면 '다시 시도' 버튼이 나옵니다.
+
+<img src="docs/screenshots/11-server-waking.png" alt="화면 위쪽에 계산 서버를 준비하고 있다는 안내가 뜬 모습" width="240">
+
+자동 도구로 이 서버를 부를 때는 먼저 `/health`를 5초 간격으로 최대 90초까지 불러 깨어난 것을 확인한 뒤 진행합니다. `capture-docs.cjs`도 서버 주소가 `onrender.com`이면 이렇게 기다립니다. 내 PC에서 띄운 서버는 기다릴 필요가 없습니다.
+
+## 소개
+
 같은 종목을 여러 번 나눠 산 사람에게 **매수분(LOT)마다 손익을 따로** 보여주고, 세금 기준(이동평균·선입선출) 손익과 연간 공제 250만 원 기준 계산을 함께 보여주는 도구입니다. 토스증권 사용자를 대상으로 웹으로 만들었고, 앱인토스 미니앱으로 출시했습니다.
 
 증권사 앱은 같은 종목의 손익을 평균단가 하나로만 보여줍니다. 손실 중인 종목을 싸게 더 산 뒤 그 추가분만 팔면, 그 매수분은 이익이어도 화면에는 손실로 나옵니다.
