@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { api, ApiError, type Allocation, type ImportPreview } from "../api";
-import { formatDate, formatWon } from "../format";
+import { formatDate, formatWon, formatQty } from "../format";
 
 interface Props {
   assetId: number;
@@ -47,7 +47,7 @@ export function ImportPanel({ assetId, onSaved }: Props) {
       setDone(
         `${r.added}건을 기록했습니다.` +
           (r.skipped_duplicates ? ` 이미 있던 ${r.skipped_duplicates}건은 건너뛰었습니다.` : "") +
-          ` 현재 보유 ${r.held_qty}주.`,
+          ` 현재 보유 ${formatQty(r.held_qty)}.`,
       );
       setPreview(null);
       setFileName("");
@@ -107,7 +107,7 @@ export function ImportPanel({ assetId, onSaved }: Props) {
                   <span className={r.side === "BUY" ? "side-buy" : "side-sell"}>
                     {r.side === "BUY" ? "매수" : "매도"}
                   </span>{" "}
-                  {r.quantity}주
+                  {formatQty(r.quantity)}
                 </span>
                 <span className="amt num">{formatWon(r.settled_krw)}</span>
                 <span className="tag">{r.status === "new" ? "새 거래" : "이미 있음"}</span>

@@ -8,9 +8,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
-from .models import Disposal, Lot, SaleResult, Side, Trade
+from .models import QTY_SCALE, Disposal, Lot, SaleResult, Side, Trade
 
 
 class OversellError(ValueError):
@@ -18,10 +18,39 @@ class OversellError(ValueError):
 
 
 # 매도 1건에 대해 (LOT 목록, 매도 수량) → [(lot_id, 수량)] 을 돌려주는 함수
-LotPicker = Callable[[list[Lot], int], list[tuple[int, int]]]
+LotPicker = Callable[[list[Lot], Decimal], list[tuple[int, Decimal]]]
 
 
-def fifo_picker(lots: list[Lot], qty: int) -> list[tuple[int, int]]:
+Ratio = tuple[int, int]  # (분할 전 수량, 분할 뒤 수량). 1/3 같은 비율을 Decimal로 끊지 않으려고 둘로 둔다
+
+
+def _scaled(qty: Decimal, ratio: Ratio) -> Decimal:
+    frm, to = ratio
+    return qty * to / frm
+
+
+def split_total(qty: Decimal, ratio: Ratio) -> Decimal:
+    """분할·병합 뒤 보유 수량. 수량 자릿수(소수 6자리) 아래는 버린다 (없는 주식을 만들지 않는다)."""
+    return _scaled(qty, ratio).quantize(QTY_SCALE, ROUND_DOWN)
+
+
+def split_quantities(qtys: Sequence[Decimal], ratio: Ratio) -> list[Decimal]:
+    """매수분마다 남은 수량에 비율을 곱한다. 합계가 split_total(전체)와 꼭 같도록 맞춘다.
+
+    매수분마다 버림하면 합계가 전체 버림보다 작아질 수 있다 (10주+20주를 3:1 병합하면
+    3.333333+6.666666=9.999999). 모자란 끝자리(0.000001 단위)는 버린 자투리가 큰 매수분부터,
+    같으면 앞 순서부터 하나씩 더한다.
+    """
+    exact = [_scaled(q, ratio) for q in qtys]
+    floored = [x.quantize(QTY_SCALE, ROUND_DOWN) for x in exact]
+    short = int((split_total(sum(qtys, Decimal(0)), ratio) - sum(floored, Decimal(0))) / QTY_SCALE)
+    order = sorted(range(len(qtys)), key=lambda i: (-(exact[i] - floored[i]), i))
+    for i in order[:short]:
+        floored[i] += QTY_SCALE
+    return floored
+
+
+def fifo_picker(lots: list[Lot], qty: Decimal) -> list[tuple[int, Decimal]]:
     picks, left = [], qty
     for lot in sorted(lots, key=lambda l: (l.acquired, l.lot_id)):
         if left == 0:
@@ -41,8 +70,8 @@ class Ledger:
         self._next_id = 1
 
     @property
-    def held_qty(self) -> int:
-        return sum(l.remaining_qty for l in self.lots)
+    def held_qty(self) -> Decimal:
+        return sum((l.remaining_qty for l in self.lots), Decimal(0))
 
     @property
     def held_cost(self) -> Decimal:
@@ -63,7 +92,15 @@ class Ledger:
         self.lots.append(lot)
         return lot
 
-    def sell(self, trade: Trade, picks: list[tuple[int, int]]) -> SaleResult:
+    def split(self, ratio: Ratio) -> None:
+        """분할·병합: 남은 수량에 비율을 곱한다. 원가는 그대로라 1주당 단가가 반비례로 바뀐다."""
+        held = [l for l in self.lots if l.remaining_qty > 0]
+        for lot, q in zip(held, split_quantities([l.remaining_qty for l in held], ratio)):
+            lot.remaining_qty = q
+        for lot in self.lots:
+            lot.original_qty = _scaled(lot.original_qty, ratio)
+
+    def sell(self, trade: Trade, picks: list[tuple[int, Decimal]]) -> SaleResult:
         if trade.quantity > self.held_qty:
             raise OversellError(f"보유 {self.held_qty}주, 매도 {trade.quantity}주")
         if sum(q for _, q in picks) != trade.quantity:
@@ -91,6 +128,8 @@ def run_lot_method(trades: Sequence[Trade], picker: LotPicker = fifo_picker) -> 
     for t in trades:
         if t.side is Side.BUY:
             ledger.buy(t)
+        elif t.side is Side.SPLIT:
+            ledger.split(t.ratio)
         else:
             sales.append(ledger.sell(t, picker(ledger.open_lots(), t.quantity)))
         if t.balance_qty is not None and ledger.held_qty != t.balance_qty:
@@ -98,13 +137,15 @@ def run_lot_method(trades: Sequence[Trade], picker: LotPicker = fifo_picker) -> 
     return ledger, sales
 
 
-def run_moving_average(trades: Sequence[Trade]) -> tuple[int, Decimal, list[SaleResult]]:
+def run_moving_average(trades: Sequence[Trade]) -> tuple[Decimal, Decimal, list[SaleResult]]:
     """이동평균. (잔여 수량, 잔여 원가, 매도 결과) 를 돌려준다."""
-    qty, cost, sales = 0, Decimal(0), []
+    qty, cost, sales = Decimal(0), Decimal(0), []
     for t in trades:
         if t.side is Side.BUY:
             qty += t.quantity
             cost += t.settled_krw
+        elif t.side is Side.SPLIT:
+            qty = split_total(qty, t.ratio)  # 원가 합계는 그대로
         else:
             if t.quantity > qty:
                 raise OversellError(f"보유 {qty}주, 매도 {t.quantity}주")

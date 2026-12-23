@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -18,10 +19,10 @@ from sqlalchemy.orm import Session
 from . import schemas
 from .engine import (
     OversellError, annual_gain, estimated_tax, fifo_picker, run_lot_method,
-    run_moving_average,
+    run_moving_average, split_quantities, split_total,
 )
 from .models import Lot as EngineLot
-from .models import SaleResult, Side, Trade, today_kst
+from .models import QTY_SCALE, SaleResult, Side, Trade, today_kst
 from .orm import Asset, Lot, LotDisposal, Transaction
 
 ZERO = Decimal(0)
@@ -95,25 +96,107 @@ def delete_asset(s: Session, asset: Asset) -> None:
 
 
 # ── 조회 도우미 ───────────────────────────────────────
+def event_order(tx: Transaction) -> tuple:
+    """원장을 따라가는 순서: 결제일 → 같은 날이면 매수·매도 먼저, 분할·병합은 그 뒤 → 기록 순서.
+
+    분할·병합 날짜는 효력 발생일이다. 그날 결제된 거래는 그 전에 체결됐으므로 바뀌기 전 수량이다.
+    """
+    return (tx.settle_date, 1 if tx.side == "SPLIT" else 0, tx.id)
+
+
 def active_transactions(s: Session, asset: Asset) -> list[Transaction]:
-    stmt = (
-        select(Transaction)
-        .where(Transaction.asset_id == asset.id, Transaction.status == "active")
-        .order_by(Transaction.settle_date, Transaction.id)
-    )
-    return list(s.scalars(stmt))
+    stmt = select(Transaction).where(Transaction.asset_id == asset.id, Transaction.status == "active")
+    return sorted(s.scalars(stmt), key=event_order)
 
 
-def open_lots(s: Session, asset: Asset, as_of: date | None = None) -> list[Lot]:
-    stmt = (
-        select(Lot)
-        .join(Transaction, Lot.buy_transaction_id == Transaction.id)
-        .where(Lot.asset_id == asset.id, Lot.remaining_qty > 0, Transaction.status == "active")
-        .order_by(Lot.acquired, Lot.id)
-    )
-    if as_of is not None:
-        stmt = stmt.where(Lot.acquired <= as_of)
-    return list(s.scalars(stmt))
+@dataclass
+class Replay:
+    """거래를 순서대로 따라간 결과."""
+    lots: dict[int, EngineLot] = field(default_factory=dict)  # 매수분 id → 그 시점 수량·원가
+    splits: dict[int, tuple[Decimal, Decimal]] = field(default_factory=dict)  # 분할 거래 id → (전, 후) 보유 수량
+    unit_cost_at_sale: dict[int, Decimal] = field(default_factory=dict)  # 매도 배분 id → 그날 1주당 원가
+
+    def open_lots(self) -> list[EngineLot]:
+        return sorted((l for l in self.lots.values() if l.remaining_qty > 0),
+                      key=lambda l: (l.acquired, l.lot_id))
+
+
+def replay(s: Session, asset: Asset, before: tuple | None = None) -> Replay:
+    """취소되지 않은 거래를 event_order 순서로 따라가 매수분 수량을 구한다.
+
+    before가 있으면 그 순서 앞의 거래까지만 본다. 매수분 수량은 그 시점 단위(분할·병합 반영)다.
+    매도 배분이 그 시점에 없는 매수분이나 남은 수량보다 많은 수량을 가리키면 Conflict.
+    """
+    txs = sorted(s.scalars(select(Transaction).where(Transaction.asset_id == asset.id)), key=event_order)
+    lots = {l.buy_transaction_id: l for l in s.scalars(select(Lot).where(Lot.asset_id == asset.id))}
+    disposals: dict[int, list[LotDisposal]] = defaultdict(list)
+    for d in s.scalars(select(LotDisposal).join(Lot).where(Lot.asset_id == asset.id).order_by(LotDisposal.id)):
+        disposals[d.sell_transaction_id].append(d)
+    by_lot_id = {l.id: l for l in lots.values()}
+
+    r = Replay()
+    for tx in txs:
+        if before is not None and event_order(tx) >= before:
+            break
+        active = tx.status == "active"
+        if tx.side == "BUY" and active:
+            lot = lots[tx.id]
+            r.lots[lot.id] = EngineLot(lot.id, lot.acquired, tx.quantity, tx.quantity, lot.cost_krw)
+        elif tx.side == "SPLIT" and active:
+            ratio = (tx.split_from, tx.split_to)
+            held = r.open_lots()
+            total = sum((l.remaining_qty for l in held), ZERO)
+            for lot, q in zip(held, split_quantities([l.remaining_qty for l in held], ratio)):
+                lot.remaining_qty = q
+            for lot in r.lots.values():
+                lot.original_qty = lot.original_qty * tx.split_to / tx.split_from
+            r.splits[tx.id] = (total, split_total(total, ratio))
+        elif tx.side == "SELL":
+            for d in disposals[tx.id]:
+                st = r.lots.get(d.lot_id)
+                if st is None:
+                    if active:
+                        buy_id = by_lot_id[d.lot_id].buy_transaction_id
+                        raise Conflict(f"매도 거래 {tx.id}가 그 날짜에 팔 수 없는 매수분 {buy_id}를 가리킵니다.")
+                    lot = by_lot_id[d.lot_id]
+                    r.unit_cost_at_sale[d.id] = lot.cost_krw / lot.buy_transaction.quantity
+                    continue
+                r.unit_cost_at_sale[d.id] = st.unit_cost
+                if active:
+                    if d.quantity > st.remaining_qty:
+                        raise Conflict(
+                            f"매도 거래 {tx.id}에서 매수분 {by_lot_id[d.lot_id].buy_transaction_id}의 남은 수량"
+                            f"({fmt_qty(st.remaining_qty)}주)보다 많이 팔았습니다 (요청 {fmt_qty(d.quantity)}주)."
+                        )
+                    st.remaining_qty -= d.quantity
+    return r
+
+
+def rebuild_lots(s: Session, asset: Asset) -> Replay:
+    """원장 전체를 다시 따라가 매수분 수량(지금 단위)과 매도 배분 원가를 고쳐 쓴다."""
+    s.flush()
+    r = replay(s, asset)
+    for lot in s.scalars(select(Lot).where(Lot.asset_id == asset.id)):
+        st = r.lots.get(lot.id)
+        lot.original_qty = st.original_qty if st else lot.buy_transaction.quantity
+        lot.remaining_qty = st.remaining_qty if st else ZERO
+    for d in s.scalars(select(LotDisposal).join(Lot).where(Lot.asset_id == asset.id)):
+        unit = r.unit_cost_at_sale.get(d.id)
+        if unit is not None:
+            d.cost_krw = (unit * d.quantity).quantize(MONEY_SCALE, ROUND_HALF_UP)
+    s.flush()
+    return r
+
+
+def fmt_qty(q: Decimal) -> str:
+    """오류 문구용 수량 표시: 3, 3.5, 3.333333"""
+    return format(q.normalize(), "f")
+
+
+def open_lots(s: Session, asset: Asset, as_of: date | None = None) -> list[EngineLot]:
+    """남은 수량이 있는 매수분. as_of가 있으면 그날 결제된 매수·매도까지 반영한 상태 (그날 분할·병합 전)."""
+    before = None if as_of is None else (as_of, 1, -1)
+    return replay(s, asset, before).open_lots()
 
 
 def to_engine_trade(tx: Transaction) -> Trade:
@@ -126,29 +209,25 @@ def to_engine_trade(tx: Transaction) -> Trade:
         settled_krw=tx.settled_krw,
         fee_krw=tx.fee_krw,
         tax_krw=tx.tax_krw,
+        split_from=tx.split_from,
+        split_to=tx.split_to,
     )
 
 
-def _engine_lots(lots: list[Lot]) -> list[EngineLot]:
-    return [
-        EngineLot(l.id, l.acquired, l.original_qty, l.remaining_qty, l.cost_krw) for l in lots
-    ]
-
-
 def _resolve_picks(
-    lots: list[Lot], quantity: int, picks: list[schemas.LotPick] | None
-) -> list[tuple[Lot, int]]:
-    """매도 수량을 LOT에 배분한다. 지정이 없으면 선입선출."""
-    held = sum(l.remaining_qty for l in lots)
+    lots: list[EngineLot], quantity: Decimal, picks: list[schemas.LotPick] | None
+) -> list[tuple[EngineLot, Decimal]]:
+    """매도 수량을 매수분에 배분한다. 지정이 없으면 선입선출."""
+    held = sum((l.remaining_qty for l in lots), ZERO)
     if quantity > held:
-        raise Conflict(f"매도 가능 수량 {held}주보다 많이 팔 수 없습니다 (요청 {quantity}주)")
-    by_id = {l.id: l for l in lots}
+        raise Conflict(f"매도 가능 수량 {fmt_qty(held)}주보다 많이 팔 수 없습니다 (요청 {fmt_qty(quantity)}주)")
+    by_id = {l.lot_id: l for l in lots}
     if picks is None:
-        pairs = fifo_picker(_engine_lots(lots), quantity)
+        pairs = fifo_picker(lots, quantity)
     else:
-        if sum(p.quantity for p in picks) != quantity:
+        if sum((p.quantity for p in picks), ZERO) != quantity:
             raise ServiceError("LOT 배분 수량 합계가 매도 수량과 다릅니다")
-        merged: dict[int, int] = defaultdict(int)
+        merged: dict[int, Decimal] = defaultdict(Decimal)
         for p in picks:
             merged[p.lot_id] += p.quantity
         pairs = list(merged.items())
@@ -158,7 +237,7 @@ def _resolve_picks(
         if lot is None:
             raise Conflict(f"LOT {lot_id}는 이 날짜에 매도할 수 있는 LOT이 아닙니다")
         if q > lot.remaining_qty:
-            raise Conflict(f"LOT {lot_id}의 잔여 수량은 {lot.remaining_qty}주입니다 (요청 {q}주)")
+            raise Conflict(f"LOT {lot_id}의 잔여 수량은 {fmt_qty(lot.remaining_qty)}주입니다 (요청 {fmt_qty(q)}주)")
         result.append((lot, q))
     return result
 
@@ -174,8 +253,29 @@ def _check_timeline(s: Session, asset: Asset) -> None:
 
 
 # ── 쓰기 ──────────────────────────────────────────────
-def _add_trade(s: Session, asset: Asset, data: schemas.TradeIn) -> Transaction:
-    """거래 1건을 세션에 추가한다 (커밋은 호출한 쪽에서)."""
+def _check_split(s: Session, asset: Asset, data: schemas.TradeIn) -> None:
+    if data.lot_picks:
+        raise ServiceError("분할·병합에는 매수분 지정을 쓸 수 없습니다")
+    if data.action_id and s.scalar(select(Transaction.id).where(
+            Transaction.asset_id == asset.id, Transaction.action_id == data.action_id)):
+        raise Conflict("이미 반영했거나 반영하지 않기로 한 분할·병합입니다.")
+    if data.status == "active":
+        same_day = s.scalar(select(Transaction.id).where(
+            Transaction.asset_id == asset.id, Transaction.side == "SPLIT",
+            Transaction.status == "active", Transaction.settle_date == data.settle_date))
+        if same_day:
+            raise Conflict(f"{data.settle_date} 날짜에 이미 분할·병합 기록이 있습니다. 먼저 취소한 뒤 다시 넣으세요.")
+        if not any(t.side == "BUY" and t.settle_date <= data.settle_date for t in active_transactions(s, asset)):
+            raise ServiceError("이 날짜까지 산 주식이 없어 분할·병합을 반영할 수 없습니다. 날짜를 확인하세요.")
+
+
+def _add_trade(s: Session, asset: Asset, data: schemas.TradeIn, rebuild: bool = True) -> Transaction:
+    """거래 1건을 세션에 추가한다 (커밋은 호출한 쪽에서). 매수분 수량은 rebuild_lots가 다시 채운다.
+
+    여러 건을 한꺼번에 더할 때는 rebuild=False로 더하고 마지막에 rebuild_lots를 한 번 부른다.
+    """
+    if data.side == "SPLIT":
+        _check_split(s, asset, data)
     fields = data.model_dump(exclude={"lot_picks"})
     tx = Transaction(asset_id=asset.id, **fields)
     s.add(tx)
@@ -187,15 +287,12 @@ def _add_trade(s: Session, asset: Asset, data: schemas.TradeIn) -> Transaction:
             asset_id=asset.id, buy_transaction_id=tx.id, acquired=tx.settle_date,
             original_qty=tx.quantity, remaining_qty=tx.quantity, cost_krw=tx.settled_krw,
         ))
-    else:
-        lots = open_lots(s, asset, as_of=tx.settle_date)
+    elif data.side == "SELL":
+        lots = replay(s, asset, before=event_order(tx)).open_lots()
         for lot, q in _resolve_picks(lots, tx.quantity, data.lot_picks):
-            s.add(LotDisposal(
-                sell_transaction_id=tx.id, lot_id=lot.id, quantity=q,
-                cost_krw=(lot.unit_cost * q).quantize(MONEY_SCALE, ROUND_HALF_UP),
-            ))
-            lot.remaining_qty -= q
-    s.flush()
+            s.add(LotDisposal(sell_transaction_id=tx.id, lot_id=lot.lot_id, quantity=q, cost_krw=ZERO))
+    if rebuild:
+        rebuild_lots(s, asset)
     return tx
 
 
@@ -205,7 +302,8 @@ FUTURE_SETTLE_DAYS = 7
 
 def record_trade(s: Session, asset: Asset, data: schemas.TradeIn) -> Transaction:
     if data.settle_date > today_kst() + timedelta(days=FUTURE_SETTLE_DAYS):
-        raise ServiceError("결제일이 오늘보다 일주일 넘게 뒤입니다. 거래내역서의 결제일을 확인하세요.")
+        what = "분할·병합 날짜가" if data.side == "SPLIT" else "결제일이"
+        raise ServiceError(f"{what} 오늘보다 일주일 넘게 뒤입니다. 날짜를 확인하세요.")
     try:
         tx = _add_trade(s, asset, data)
         _check_timeline(s, asset)
@@ -217,13 +315,13 @@ def record_trade(s: Session, asset: Asset, data: schemas.TradeIn) -> Transaction
     return tx
 
 
-def latest_first_picks(s: Session, asset: Asset, as_of: date, quantity: int) -> list[schemas.LotPick]:
+def latest_first_picks(s: Session, asset: Asset, as_of: date, quantity: Decimal) -> list[schemas.LotPick]:
     """매도일 기준 가장 최근에 산 매수분부터 배분 (물타기한 분량만 판 경우)."""
     picks, left = [], quantity
-    for lot in sorted(open_lots(s, asset, as_of=as_of), key=lambda l: (l.acquired, l.id), reverse=True):
+    for lot in sorted(open_lots(s, asset, as_of=as_of), key=lambda l: (l.acquired, l.lot_id), reverse=True):
         take = min(left, lot.remaining_qty)
         if take:
-            picks.append(schemas.LotPick(lot_id=lot.id, quantity=take))
+            picks.append(schemas.LotPick(lot_id=lot.lot_id, quantity=take))
             left -= take
         if left == 0:
             break
@@ -238,17 +336,12 @@ def cancel_transaction(s: Session, tx_id: int) -> Transaction:
         raise Conflict("이미 취소된 거래입니다")
     try:
         if tx.side == "BUY":
-            lot = tx.lot
-            used = [d for d in lot.disposals if d.sell_transaction.status == "active"]
+            used = [d for d in tx.lot.disposals if d.sell_transaction.status == "active"]
             if used:
                 ids = sorted({d.sell_transaction_id for d in used})
                 raise Conflict(f"이 매수분은 매도 거래 {ids}에 쓰였습니다. 해당 매도를 먼저 취소하세요")
-            lot.remaining_qty = 0
-        else:
-            for d in tx.disposals:
-                d.lot.remaining_qty += d.quantity
         tx.status = "cancelled"
-        s.flush()
+        rebuild_lots(s, tx.asset)  # 분할·병합을 취소하면 그 뒤 매도가 맞지 않을 수 있어 다시 따라가 확인한다
         _check_timeline(s, tx.asset)
         s.commit()
     except Exception:
@@ -262,10 +355,11 @@ def list_transactions(s: Session, asset: Asset, include_cancelled: bool = False)
     stmt = select(Transaction).where(Transaction.asset_id == asset.id)
     if not include_cancelled:
         stmt = stmt.where(Transaction.status == "active")
-    return list(s.scalars(stmt.order_by(Transaction.settle_date, Transaction.id)))
+    return sorted(s.scalars(stmt), key=event_order)
 
 
-def trade_out(tx: Transaction) -> schemas.TradeOut:
+def trade_out(tx: Transaction, splits: dict[int, tuple[Decimal, Decimal]] | None = None) -> schemas.TradeOut:
+    """splits: replay().splits. 주면 분할·병합 거래에 전·후 보유 수량을 붙인다."""
     disposals = [
         schemas.DisposalOut(lot_id=d.lot_id, quantity=d.quantity, cost_krw=q2(d.cost_krw))
         for d in tx.disposals
@@ -278,6 +372,9 @@ def trade_out(tx: Transaction) -> schemas.TradeOut:
         settled_krw=tx.settled_krw, fee_krw=tx.fee_krw, tax_krw=tx.tax_krw,
         status=tx.status, source=tx.source, lot_id=tx.lot.id if tx.lot else None,
         disposals=disposals, realized_krw=realized,
+        split_from=tx.split_from, split_to=tx.split_to, action_id=tx.action_id,
+        held_before=(splits or {}).get(tx.id, (None, None))[0],
+        held_after=(splits or {}).get(tx.id, (None, None))[1],
     )
 
 
@@ -287,7 +384,7 @@ def _by_year(sales: list[SaleResult]) -> dict[int, Decimal]:
     return {y: q2(annual_gain(sales, y)) for y in years}
 
 
-def _view(sales: list[SaleResult], remaining_cost: Decimal, held: int, price: Decimal | None):
+def _view(sales: list[SaleResult], remaining_cost: Decimal, held: Decimal, price: Decimal | None):
     return schemas.MethodView(
         realized_total_krw=q2(sum((x.gain_krw for x in sales), ZERO)),
         realized_by_year=_by_year(sales),
@@ -296,7 +393,7 @@ def _view(sales: list[SaleResult], remaining_cost: Decimal, held: int, price: De
     )
 
 
-def lot_out(lot: Lot, price: Decimal | None) -> schemas.LotOut:
+def lot_out(lot: EngineLot, price: Decimal | None) -> schemas.LotOut:
     unit = lot.unit_cost
     unrealized = pct = state = None
     if price is not None:
@@ -304,13 +401,13 @@ def lot_out(lot: Lot, price: Decimal | None) -> schemas.LotOut:
         pct = q2((price - unit) / unit * 100)
         state = "양전" if unrealized > 0 else "음전" if unrealized < 0 else "보합"
     return schemas.LotOut(
-        id=lot.id, acquired=lot.acquired, original_qty=lot.original_qty,
+        id=lot.lot_id, acquired=lot.acquired, original_qty=lot.original_qty.quantize(QTY_SCALE, ROUND_HALF_UP),
         remaining_qty=lot.remaining_qty, cost_krw=lot.cost_krw, unit_cost_krw=q2(unit),
         unrealized_krw=unrealized, return_pct=pct, state=state,
     )
 
 
-def lot_breakdown(lots: list[Lot], price: Decimal | None) -> schemas.LotBreakdown | None:
+def lot_breakdown(lots: list[EngineLot], price: Decimal | None) -> schemas.LotBreakdown | None:
     """매수분마다 (현재가 − 내 단가) × 남은 수량을 이익·손실로 나눠 더한다. 반올림은 마지막에 한 번."""
     if price is None:
         return None
@@ -334,7 +431,7 @@ def summary(s: Session, asset: Asset, price: Decimal | None = None) -> schemas.S
                    sum((d.cost_krw for d in t.disposals), ZERO))
         for t in txs if t.side == "SELL"
     ]
-    held = sum(l.remaining_qty for l in lots)
+    held = sum((l.remaining_qty for l in lots), ZERO)
     specific_cost = sum((l.unit_cost * l.remaining_qty for l in lots), ZERO)
 
     ma_qty, ma_cost, ma_sales = run_moving_average(trades)
@@ -384,7 +481,7 @@ def simulate_sell(s: Session, asset: Asset, data: schemas.SimulateIn) -> schemas
         part = proceeds * q / data.quantity
         specific_gain += part - cost
         disposals.append(schemas.SimulatedDisposal(
-            lot_id=lot.id, quantity=q, cost_krw=q2(cost),
+            lot_id=lot.lot_id, quantity=q, cost_krw=q2(cost),
             proceeds_krw=q2(part), gain_krw=q2(part - cost),
         ))
 
@@ -396,7 +493,7 @@ def simulate_sell(s: Session, asset: Asset, data: schemas.SimulateIn) -> schemas
     except OversellError as e:
         raise Conflict(f"날짜 순서상 보유 수량보다 많이 팔게 됩니다: {e}")
 
-    held_now = sum(l.remaining_qty for l in open_lots(s, asset))
+    held_now = sum((l.remaining_qty for l in open_lots(s, asset)), ZERO)
     return schemas.SimulateOut(
         quantity=data.quantity,
         proceeds_krw=q2(proceeds),

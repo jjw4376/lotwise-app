@@ -10,9 +10,9 @@ export interface LedgerPick {
 
 export interface LedgerTrade {
   id: number;
-  side: "BUY" | "SELL";
-  settle_date: string;
-  quantity: number;
+  side: "BUY" | "SELL" | "SPLIT";
+  settle_date: string; // 분할·병합이면 효력 발생일
+  quantity: number; // 소수 6자리까지. 분할·병합이면 0
   settled_krw: Money;
   gross_krw?: Money | null;
   fee_krw?: Money;
@@ -23,6 +23,9 @@ export interface LedgerTrade {
   source?: string;
   status: "active" | "cancelled";
   picks: LedgerPick[];
+  split_from?: number | null; // 분할·병합만: a주 → b주의 a
+  split_to?: number | null;
+  action_id?: string | null; // 공용 분할·병합 목록의 항목
 }
 
 /** 종목 하나의 원장. 서버에 그대로 보내고, 서버가 돌려준 원장을 그대로 저장한다. */

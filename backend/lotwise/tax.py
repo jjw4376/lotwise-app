@@ -29,7 +29,7 @@ RUNNERS: dict[str, Callable[[list[Trade]], list[SaleResult]]] = {
 }
 
 
-def _held_and_cost(trades: list[Trade], method: Method) -> tuple[int, Decimal]:
+def _held_and_cost(trades: list[Trade], method: Method) -> tuple[Decimal, Decimal]:
     if method == "moving_average":
         qty, cost, _ = run_moving_average(trades)
         return qty, cost
@@ -48,14 +48,14 @@ def _gain_if_sold(trades: list[Trade], k: int, price: Decimal, fee_rate: Decimal
 
 def _plan(
     asset, trades: list[Trade], method: Method, year: int, price: Decimal, fee_rate: Decimal,
-    held: int, realized: Decimal, total: Decimal,
+    held: Decimal, realized: Decimal, total: Decimal,
 ) -> schemas.TaxPlan | None:
     """공제 한도에 맞추는 매도 수량을 찾는다.
 
     - 합계가 250만 원 초과 + 이 종목이 평가손실 → 손실을 실현해 초과분을 줄이는 최소 수량
     - 합계가 250만 원 미만 + 이 종목이 평가이익 → 세금 없이 이익을 실현할 수 있는 최대 수량
     """
-    if held == 0:
+    if held < 1:
         return None
     last = max(t.settle_date for t in trades)
     today = today_kst()
@@ -65,7 +65,7 @@ def _plan(
 
     others = total - realized
     excess = total - BASIC_DEDUCTION
-    limit = min(held, MAX_SCAN)
+    limit = min(int(held), MAX_SCAN)  # 1주 단위로 계산한다. 소수 주식(병합 뒤 자투리 등)은 계획에 넣지 않는다
     # 선입선출은 먼저 산 주식부터 빠지므로, 1주를 팔 때 손실이어도 더 팔면 이익이 될 수 있다.
     # 그래서 1주 결과로 방향을 정하지 않고 수량마다 다시 계산한다.
     totals = {k: others + _gain_if_sold(trades, k, price, fee_rate, when, method, year)

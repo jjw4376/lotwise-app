@@ -13,11 +13,19 @@ python -c "from tests.sample_pdf import SOXL_ROWS, make_pdf; open('fake.pdf','wb
 LOTWISE_FAKE_PDF=backend/fake.pdf node tools/e2e/flows.cjs web out    # 웹
 LOTWISE_FAKE_PDF=backend/fake.pdf node tools/e2e/flows.cjs toss out   # 미니앱 모드
 node tools/e2e/inputs.cjs                                             # 이상한 입력·넓은 화면
+# 분할·병합: 계산 서버를 LOTWISE_CORPORATE_ACTIONS=tests/fixtures/corporate_actions_sample.json 으로 띄운 뒤
+node tools/e2e/split.cjs out                                          # 병합 안내·반영·자투리 매도·직접 입력·취소
+# 글자 인식 시험판: frontend에서 VITE_OCR_LAB=1로 개발 서버를 띄운 뒤 (계산 서버 없어도 됨)
+node tools/e2e/ocr.cjs out                                            # 가짜 토스 화면 4종 × 설정 5가지, 파일 고르기
+node tools/e2e/ocr-real.cjs _private/ocr [--all]                      # 실제 캡처와 answers.json 정답 비교 (맞음/틀림만 출력)
 ```
 
 | 파일 | 시험하는 것 |
 | --- | --- |
 | `flows.cjs` | 예시(안내·현재가·정렬·탭 연타·미리 계산·뒤로/앞으로·새로고침·켜고 끄기·재시작), 내 기록(종목 추가·중복 티커·PDF 반영·같은 PDF 다시·연타 기록·초과 매도·취소 막힘·재시작 후 유지·창 두 개 동시 기록·이름 바꾸기·종목 삭제·전체 삭제·없는 종목 주소) |
+| `split.cjs` | 병합 안내(전·후 수량, 반영하지 않기 확인), 반영 뒤 매수분 수량·단가, 0.5주 자투리 매도와 소수 매수분 고르기, 직접 입력 분할, 같은 날 중복 막힘, 분할·병합 취소, 새로고침 유지, 390px·1280px |
+| `ocr-real.cjs` | 어느 폴더에서 실행해도 된다(상대 경로는 저장소 맨 위 기준, playwright가 없으면 설치 명령을 안내). 실제 캡처(저장소 밖이나 `_private/`만)를 기본 설정(`--all`이면 1차만·2차 PSM 7·11도)으로 읽어 정답의 후보 순위만 출력. 읽은 글자·금액은 출력하지 않는다 |
+| `ocr.cjs` | 글자 인식 시험판: 가짜 토스 화면별 첫 후보·평균과 거래 금액 제외·달러 안내·탭 줄 없음 안내·안내와 후보가 함께 나오지 않는지, 갤러리 고르기, 후보를 눌러야 칸이 채워지는지, 앱 밖 요청 없음, 390px·1280px 가로 넘침 |
 | `inputs.cjs` | 현재가·미리 계산·직접 입력에 이상한 값(문자, 음수, 0, 소수, 아주 큰 수, 먼 미래 날짜), 390px·1280px 가로 넘침 |
 
 실패하면 `out/` 폴더에 그 순간의 화면이 저장된다. 409 응답 기록은 초과 매도·취소 막힘을 일부러 시험한 것이라 정상이다.

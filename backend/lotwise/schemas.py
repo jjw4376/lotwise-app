@@ -3,12 +3,39 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator
+from pydantic import (
+    AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, field_validator,
+    model_validator,
+)
 
 
 TICKER = r"^[A-Z0-9.\-]{1,15}$"
+
+
+# ── 수량 ──
+# 소수점 거래와 병합 뒤 남는 소수 주식 때문에 수량은 소수 6자리까지 받는다.
+# JSON에서는 숫자로 오가며(기기에 저장된 원장과 호환), 정수면 3처럼, 아니면 3.333333처럼 쓴다.
+MAX_SPLIT_RATIO = 1000  # 분할·병합 비율의 한 쪽 최대값 (예: 1000주 → 1주)
+
+
+def _qty_scale(v: Decimal) -> Decimal:
+    if v != v.quantize(Decimal("0.000001")):
+        raise ValueError("수량은 소수 여섯째 자리까지만 넣을 수 있습니다")
+    return v
+
+
+def _qty_json(v: Decimal):
+    v = v.normalize()
+    # 소수 6자리 이하 수량은 float로 바꿔도 같은 숫자로 읽힌다 (금액이 아니라 수량에만 쓴다)
+    return int(v) if v == v.to_integral_value() else float(v)
+
+
+Qty = Annotated[Decimal, Field(ge=0, max_digits=18), AfterValidator(_qty_scale),
+                PlainSerializer(_qty_json, when_used="json")]
+PositiveQty = Annotated[Decimal, Field(gt=0, max_digits=18), AfterValidator(_qty_scale),
+                        PlainSerializer(_qty_json, when_used="json")]
 
 
 def _clean_ticker(v):
@@ -39,14 +66,15 @@ class AssetOut(AssetIn):
 
 class LotPick(BaseModel):
     lot_id: int
-    quantity: PositiveInt
+    quantity: PositiveQty
 
 
 class TradeIn(BaseModel):
-    side: Literal["BUY", "SELL"]
-    settle_date: date
-    quantity: PositiveInt
-    settled_krw: Decimal = Field(gt=0, description="정산금액(원). 매수=대금+수수료, 매도=대금-수수료-제세금")
+    """거래 1건. SPLIT(주식 분할·병합)은 날짜와 split_from주 → split_to주 비율만 넣는다."""
+    side: Literal["BUY", "SELL", "SPLIT"]
+    settle_date: date = Field(description="결제일. 분할·병합이면 효력 발생일")
+    quantity: Qty = Decimal(0)
+    settled_krw: Decimal = Field(default=Decimal(0), ge=0, description="정산금액(원). 매수=대금+수수료, 매도=대금-수수료-제세금")
     gross_krw: Decimal | None = None
     fee_krw: Decimal = Field(default=Decimal(0), ge=0)
     tax_krw: Decimal = Field(default=Decimal(0), ge=0)
@@ -57,11 +85,34 @@ class TradeIn(BaseModel):
     lot_picks: list[LotPick] | None = Field(
         default=None, description="매도할 LOT 지정. 없으면 선입선출로 배분"
     )
+    split_from: int | None = Field(None, ge=1, le=MAX_SPLIT_RATIO, description="분할·병합 전 수량 (예: 10주 → 1주면 10)")
+    split_to: int | None = Field(None, ge=1, le=MAX_SPLIT_RATIO, description="분할·병합 뒤 수량")
+    action_id: str | None = Field(None, max_length=40, description="공용 분할·병합 목록에서 반영한 항목")
+    status: Literal["active", "cancelled"] = Field(
+        "active", description="분할·병합 안내를 반영하지 않기로 할 때만 cancelled로 기록한다")
+
+    @model_validator(mode="after")
+    def _by_side(self):
+        if self.side == "SPLIT":
+            if not self.split_from or not self.split_to:
+                raise ValueError("분할·병합 전 수량과 뒤 수량을 모두 넣으세요")
+            if self.split_from == self.split_to:
+                raise ValueError("분할·병합 전과 뒤 수량이 같습니다")
+            if self.quantity or self.settled_krw or self.fee_krw or self.tax_krw:
+                raise ValueError("분할·병합에는 수량·금액을 넣지 않습니다")
+        else:
+            if self.split_from or self.split_to or self.action_id or self.status != "active":
+                raise ValueError("분할·병합 항목은 매수·매도에 쓸 수 없습니다")
+            if self.quantity <= 0:
+                raise ValueError("수량은 0보다 커야 합니다")
+            if self.settled_krw <= 0:
+                raise ValueError("정산금액은 0보다 커야 합니다")
+        return self
 
 
 class DisposalOut(BaseModel):
     lot_id: int
-    quantity: int
+    quantity: Qty
     cost_krw: Decimal
 
 
@@ -70,7 +121,7 @@ class TradeOut(BaseModel):
     id: int
     side: str
     settle_date: date
-    quantity: int
+    quantity: Qty
     settled_krw: Decimal
     fee_krw: Decimal
     tax_krw: Decimal
@@ -79,13 +130,18 @@ class TradeOut(BaseModel):
     lot_id: int | None = None
     disposals: list[DisposalOut] = []
     realized_krw: Decimal | None = Field(None, description="매도일 때 LOT 기준 실현손익")
+    split_from: int | None = None
+    split_to: int | None = None
+    action_id: str | None = None
+    held_before: Qty | None = Field(None, description="분할·병합일 때 바로 전 보유 수량")
+    held_after: Qty | None = Field(None, description="분할·병합일 때 바로 뒤 보유 수량")
 
 
 class LotOut(BaseModel):
     id: int
     acquired: date
-    original_qty: int
-    remaining_qty: int
+    original_qty: Qty = Field(description="산 수량. 그 뒤 분할·병합이 있으면 그 비율로 바뀐 수량")
+    remaining_qty: Qty
     cost_krw: Decimal
     unit_cost_krw: Decimal
     unrealized_krw: Decimal | None = None
@@ -111,7 +167,7 @@ class LotBreakdown(BaseModel):
 
 class SummaryOut(BaseModel):
     asset: AssetOut
-    held_qty: int
+    held_qty: Qty
     price_krw: Decimal | None
     average_unit_cost_krw: Decimal | None
     lots: list[LotOut]
@@ -123,7 +179,7 @@ class SummaryOut(BaseModel):
 
 
 class SimulateIn(BaseModel):
-    quantity: PositiveInt
+    quantity: PositiveQty
     price_krw: Decimal = Field(gt=0, description="1주당 예상 매도가(원)")
     fee_krw: Decimal = Decimal(0)
     tax_krw: Decimal = Decimal(0)
@@ -133,7 +189,7 @@ class SimulateIn(BaseModel):
 
 class SimulatedDisposal(BaseModel):
     lot_id: int
-    quantity: int
+    quantity: Qty
     cost_krw: Decimal
     proceeds_krw: Decimal
     gain_krw: Decimal
@@ -148,11 +204,11 @@ class TaxViewOut(BaseModel):
 
 
 class SimulateOut(BaseModel):
-    quantity: int
+    quantity: Qty
     proceeds_krw: Decimal
     disposals: list[SimulatedDisposal]
     specific_gain_krw: Decimal
-    held_qty_after: int
+    held_qty_after: Qty
     moving_average: TaxViewOut
     fifo: TaxViewOut
     note: str = "미리 계산한 결과는 기록되지 않습니다. 세금 값은 참고용입니다."
@@ -172,7 +228,7 @@ class TaxAssetRow(BaseModel):
     ticker: str
     name: str
     realized_krw: Decimal
-    held_qty: int
+    held_qty: Qty
     average_cost_krw: Decimal | None
     price_krw: Decimal | None
     unrealized_krw: Decimal | None
@@ -183,7 +239,7 @@ class TaxPlan(BaseModel):
     asset_id: int
     ticker: str
     kind: Literal["loss", "gain"] = Field(description="loss: 손실 실현으로 초과분 줄이기, gain: 공제 안에서 이익 실현")
-    quantity: int
+    quantity: Qty
     price_krw: Decimal
     sale_gain_krw: Decimal
     year_total_after_krw: Decimal
@@ -211,7 +267,7 @@ class TaxReportOut(BaseModel):
 class ImportRow(BaseModel):
     settle_date: date
     side: Literal["BUY", "SELL"]
-    quantity: PositiveInt
+    quantity: PositiveQty
     settled_krw: Decimal = Field(gt=0)
     gross_krw: Decimal | None = None
     fee_krw: Decimal = Decimal(0)
@@ -227,7 +283,7 @@ class ImportPreviewOut(BaseModel):
     name: str
     period_start: date | None
     period_end: date | None
-    opening_qty: int = Field(description="조회 기간 시작 전 보유 수량")
+    opening_qty: Qty = Field(description="조회 기간 시작 전 보유 수량")
     rows: list[ImportRow]
     new_count: int
     duplicate_count: int
@@ -247,7 +303,7 @@ class ImportIn(BaseModel):
 class ImportOut(BaseModel):
     added: int
     skipped_duplicates: int
-    held_qty: int
+    held_qty: Qty
 
 
 # ── 시세 ──

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError, type TaxMethod, type TaxPlan, type TaxReport } from "../api";
-import { cleanNumber, direction, formatSignedWon, formatWon, toNum } from "../format";
+import { cleanNumber, direction, formatSignedWon, formatWon, toNum, formatQty } from "../format";
 import { Disclaimer } from "../components/Disclaimer";
 import { useQuotesEnabled } from "../quotes";
 import { BROKERS, loadPrice, loadTaxMethod, savePrice, saveTaxMethod } from "../settings";
@@ -131,7 +131,7 @@ export function TaxPage() {
                     <tr key={r.asset_id}>
                       <td className="tk">
                         <Link to={`/assets/${r.asset_id}`}>{r.ticker}</Link>
-                        <small>보유 {r.held_qty}주{r.unrealized_krw !== null && (
+                        <small>보유 {formatQty(r.held_qty)}{r.unrealized_krw !== null && (
                           <> · 평가 <span className={direction(r.unrealized_krw)}>{formatSignedWon(r.unrealized_krw)}</span></>
                         )}</small>
                       </td>
@@ -236,7 +236,7 @@ function Plans({ report, year, thisYear }: { report: TaxReport; year: number; th
 }
 
 function PlanRow({ plan }: { plan: TaxPlan }) {
-  const qty = `${plan.quantity}주`;
+  const qty = formatQty(plan.quantity);
   return (
     <div className="plan">
       {plan.kind === "loss" ? (

@@ -45,7 +45,7 @@ def soxl(client):
 
 def trade_json(t, **extra):
     return {
-        "side": t.side.value, "settle_date": t.settle_date.isoformat(), "quantity": t.quantity,
+        "side": t.side.value, "settle_date": t.settle_date.isoformat(), "quantity": int(t.quantity),
         "settled_krw": str(t.settled_krw), "gross_krw": str(t.gross_krw),
         "fee_krw": str(t.fee_krw), "tax_krw": str(t.tax_krw), "fx_rate": str(t.fx_rate),
         "source": "toss_pdf", **extra,

@@ -1,6 +1,6 @@
 import type { Lot } from "../api";
-import { formatDate, formatWon } from "../format";
-import type { Picks } from "../picks";
+import { formatDate, formatQty, formatWon } from "../format";
+import { stepDown, stepUp, type Picks } from "../picks";
 
 interface Props {
   lots: Lot[];
@@ -20,12 +20,12 @@ export function LotPicker({ lots, picks, onChange }: Props) {
             <span>
               {formatDate(lot.acquired)} 매수 · 단가 <span className="num">{formatWon(lot.unit_cost_krw)}</span>
               <br />
-              <span className="muted">보유 {lot.remaining_qty}주</span>
+              <span className="muted">보유 {formatQty(lot.remaining_qty)}</span>
             </span>
             <span className="stepper">
-              <button type="button" aria-label="1주 빼기" disabled={q === 0} onClick={() => set(lot.id, q - 1)}>−</button>
+              <button type="button" aria-label="1주 빼기" disabled={q === 0} onClick={() => set(lot.id, stepDown(q))}>−</button>
               <output className="num" aria-label="팔 수량">{q}</output>
-              <button type="button" aria-label="1주 더하기" disabled={q >= lot.remaining_qty} onClick={() => set(lot.id, q + 1)}>+</button>
+              <button type="button" aria-label="1주 더하기" disabled={q >= lot.remaining_qty} onClick={() => set(lot.id, stepUp(q, lot.remaining_qty))}>+</button>
             </span>
           </div>
         );

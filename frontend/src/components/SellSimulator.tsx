@@ -2,7 +2,7 @@ import { Disclaimer } from "./Disclaimer";
 import { useState } from "react";
 import { api, ApiError, type Lot, type SimulateResult } from "../api";
 import {
-  cleanNumber, direction, formatSignedWon, formatWon, today, toNum, cleanInteger, positiveOrEmpty,
+  cleanNumber, direction, formatQty, formatSignedWon, formatWon, today, toNum, cleanQuantity, positiveOrEmpty,
 } from "../format";
 import { pickedTotal, picksToList, type Picks } from "../picks";
 import { LotPicker } from "./LotPicker";
@@ -63,11 +63,11 @@ export function SellSimulator({ assetId, lots, price, picks, onPicksChange }: Pr
       {chosen === 0 ? (
         <div className="field">
           <label htmlFor="sim-qty">매도 수량 (먼저 산 매수분부터 자동 배분)</label>
-          <input id="sim-qty" inputMode="numeric" value={autoQty} onChange={(e) => setAutoQty(cleanInteger(e.target.value))} />
+          <input id="sim-qty" inputMode="decimal" value={autoQty} onChange={(e) => setAutoQty(cleanQuantity(e.target.value))} />
         </div>
       ) : (
         <p className="done">
-          {chosen}주 선택됨 · <button type="button" className="linklike" onClick={() => onPicksChange({})}>선택 지우기</button>
+          {formatQty(chosen)} 선택됨 · <button type="button" className="linklike" onClick={() => onPicksChange({})}>선택 지우기</button>
         </p>
       )}
 
@@ -93,7 +93,7 @@ export function SellSimulator({ assetId, lots, price, picks, onPicksChange }: Pr
       </div>
 
       <button className="btn" type="button" disabled={busy || !sellPrice || quantity <= 0} onClick={run}>
-        {busy ? "계산 중" : `${quantity}주 매도 결과 보기`}
+        {busy ? "계산 중" : `${formatQty(quantity)} 매도 결과 보기`}
       </button>
       {error && <p className="error" role="alert">{error}</p>}
 
@@ -144,7 +144,7 @@ function SimResult({ result, year }: { result: SimulateResult; year: number }) {
         <p className="note">이 종목만 반영한 값입니다. 다른 해외주식 손익과 합산해 250만 원 공제 후 22%로 계산됩니다.</p>
       </div>
       <p className="note">
-        매도 후 보유 {result.held_qty_after}주 · 예상 정산금액 {formatWon(result.proceeds_krw)} · 미리 계산한 결과는 기록되지 않습니다.
+        매도 후 보유 {formatQty(result.held_qty_after)} · 예상 정산금액 {formatWon(result.proceeds_krw)} · 미리 계산한 결과는 기록되지 않습니다.
       </p>
       <Disclaimer kind="invest" />
       <Disclaimer kind="tax" />

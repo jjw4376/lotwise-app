@@ -797,3 +797,26 @@ section.first { margin-top: 8px; }
 .legal h1 { margin: 8px 0 12px; font-size: 22px; line-height: 1.35; }
 .legal h2 { margin: 28px 0 6px; font-size: 16px; }
 .legal .plain-list li { margin: 6px 0; }
+
+/* ── 주식 분할·병합 ── */
+.side-split { color: var(--ink); font-weight: 600; }
+.split-notice { margin-top: 16px; border-color: var(--ink); }
+.split-notice p { font-size: 14px; line-height: 1.6; }
+.split-notice p + p { margin-top: 6px; }
+.split-notice .help { font-size: 12px; color: var(--muted); }
+.split-notice .btn-row { display: flex; gap: 8px; margin-top: 14px; align-items: center; }
+.split-notice .btn-row .btn { flex: 1; }
+.split-notice .btn-row .btn.ghost { flex: 0 0 auto; padding: 12px 14px; }
+.split-notice .confirm-line { margin-top: 14px; font-size: 13px; color: var(--ink); }
+.panel > .help { font-size: 12px; color: var(--muted); margin: 4px 0 14px; line-height: 1.55; }
+
+/* 글자 인식 시험판 (#/lab/ocr, VITE_OCR_LAB=1 빌드에만 있음) */
+.lab-check { display: block; margin: 12px 0; font-size: 13px; color: var(--muted); }
+.lab-canvas { display: block; width: 100%; max-width: 390px; margin: 12px 0; border: 1px solid var(--rule); }
+.lab-pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; margin-top: 12px; }
+.lab-candidates { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px; }
+.lab-candidate { display: grid; gap: 2px; width: 100%; text-align: left; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 10px; background: none; color: inherit; font: inherit; }
+.lab-candidate[aria-pressed="true"] { border-color: currentColor; }
+.lab-candidate small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.lab-caution { font-size: 12px; color: var(--muted); }
+.lab-crop { display: block; width: 100%; margin: 8px 0; border: 1px solid var(--rule); }

@@ -33,7 +33,7 @@ def add(api, ledger, **trade):
 
 
 def trade_body(t, **extra):
-    return {"side": t.side.value, "settle_date": t.settle_date.isoformat(), "quantity": t.quantity,
+    return {"side": t.side.value, "settle_date": t.settle_date.isoformat(), "quantity": int(t.quantity),
             "settled_krw": str(t.settled_krw), "gross_krw": str(t.gross_krw), "fee_krw": str(t.fee_krw),
             "tax_krw": str(t.tax_krw), "fx_rate": str(t.fx_rate), "source": "toss_pdf", **extra}
 
@@ -76,6 +76,31 @@ def test_server_reproduces_expected_values(api):
     # 매수분 id는 매수 거래 id와 같다
     buy_ids = {t["id"] for t in led["trades"] if t["side"] == "BUY"}
     assert {l["id"] for l in s["lots"]} <= buy_ids
+
+
+def test_현재가가_없어도_원가와_실현손익은_나온다(api):
+    """현재가는 평가손익에만 쓴다. 원가·실현손익·매수분 단가는 현재가 없이도 같은 값이어야 한다 (0.7.0 화면이 먼저 보여준다)."""
+    led = soxl_ledger(api)
+    without = view(api, led)["summary"]
+    with_price = view(api, led, "60000")["summary"]
+
+    assert without["price_krw"] is None
+    assert without["lot_breakdown"] is None
+    assert without["held_qty"] == with_price["held_qty"] == 11
+    assert without["average_unit_cost_krw"] == with_price["average_unit_cost_krw"]
+    for method in ("specific", "moving_average", "fifo"):
+        a, b = without[method], with_price[method]
+        assert a["unrealized_krw"] is None
+        assert b["unrealized_krw"] is not None
+        assert a["realized_total_krw"] == b["realized_total_krw"]
+        assert a["realized_by_year"] == b["realized_by_year"]
+        assert a["remaining_cost_krw"] == b["remaining_cost_krw"]
+    assert close(without["moving_average"]["realized_by_year"]["2026"], "-48440.59")
+    # 평균단가 기준 보유 원가 = 평균단가 × 보유 수량 (반올림 전 값끼리라 1원 안쪽으로 맞는다)
+    assert abs(Decimal(without["moving_average"]["remaining_cost_krw"]) - Decimal("57881.76") * 11) < 1
+    for lot in without["lots"]:
+        assert lot["unit_cost_krw"] is not None
+        assert lot["unrealized_krw"] is None and lot["state"] is None
 
 
 def test_server_keeps_nothing(api):

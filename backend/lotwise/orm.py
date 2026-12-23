@@ -64,20 +64,26 @@ class Asset(Base):
 
 
 class Transaction(Base):
-    """체결된 거래 1건 (거래내역서 1행). 날짜·환율은 결제일 기준."""
+    """체결된 거래 1건 (거래내역서 1행). 날짜·환율은 결제일 기준.
+
+    side='SPLIT'은 주식 분할·병합 기록이다. 수량·금액은 0이고 split_from주 → split_to주 비율만 쓴다.
+    """
 
     __tablename__ = "transactions"
     __table_args__ = (
-        CheckConstraint("side IN ('BUY', 'SELL')", name="ck_tx_side"),
+        CheckConstraint("side IN ('BUY', 'SELL', 'SPLIT')", name="ck_tx_side"),
         CheckConstraint("status IN ('active', 'cancelled')", name="ck_tx_status"),
-        CheckConstraint("quantity > 0", name="ck_tx_qty"),
+        CheckConstraint("side = 'SPLIT' OR quantity > 0", name="ck_tx_qty"),
+        CheckConstraint(
+            "side != 'SPLIT' OR (split_from > 0 AND split_to > 0)", name="ck_tx_split"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
-    side: Mapped[str] = mapped_column(String(4))
+    side: Mapped[str] = mapped_column(String(5))
     settle_date: Mapped[date] = mapped_column(Date, index=True)
-    quantity: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[Decimal] = mapped_column(Money)  # 소수 6자리까지 (소수점 거래·병합 뒤 소수 주식)
     settled_krw: Mapped[Decimal] = mapped_column(Money)
     gross_krw: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     fee_krw: Mapped[Decimal] = mapped_column(Money, default=Decimal(0))
@@ -87,6 +93,9 @@ class Transaction(Base):
     settled_usd: Mapped[Decimal | None] = mapped_column(Money, nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="manual")
     status: Mapped[str] = mapped_column(String(10), default="active")
+    split_from: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    split_to: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # 공용 분할·병합 목록의 항목
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     asset: Mapped[Asset] = relationship(back_populates="transactions")
@@ -95,21 +104,23 @@ class Transaction(Base):
 
 
 class Lot(Base):
-    """매수 1건이 만든 매수분."""
+    """매수 1건이 만든 매수분.
+
+    수량은 지금 단위(그 뒤 분할·병합을 반영한 수량)다. services.rebuild_lots가 거래를 날짜 순으로
+    다시 따라가 채운다.
+    """
 
     __tablename__ = "lots"
     __table_args__ = (
-        CheckConstraint(
-            "remaining_qty >= 0 AND remaining_qty <= original_qty", name="ck_lot_remaining"
-        ),
+        CheckConstraint("remaining_qty >= 0", name="ck_lot_remaining"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
     buy_transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), unique=True)
     acquired: Mapped[date] = mapped_column(Date)
-    original_qty: Mapped[int] = mapped_column(Integer)
-    remaining_qty: Mapped[int] = mapped_column(Integer)
+    original_qty: Mapped[Decimal] = mapped_column(Money)
+    remaining_qty: Mapped[Decimal] = mapped_column(Money)
     cost_krw: Mapped[Decimal] = mapped_column(Money)  # 최초 수량 전체 원가
 
     asset: Mapped[Asset] = relationship(back_populates="lots")
@@ -122,7 +133,7 @@ class Lot(Base):
 
 
 class LotDisposal(Base):
-    """매도 1건을 어느 LOT에서 몇 주 뺐는지."""
+    """매도 1건을 어느 LOT에서 몇 주 뺐는지. 수량은 매도한 날의 단위다."""
 
     __tablename__ = "lot_disposals"
     __table_args__ = (CheckConstraint("quantity > 0", name="ck_disp_qty"),)
@@ -130,7 +141,7 @@ class LotDisposal(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     sell_transaction_id: Mapped[int] = mapped_column(ForeignKey("transactions.id"), index=True)
     lot_id: Mapped[int] = mapped_column(ForeignKey("lots.id"), index=True)
-    quantity: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[Decimal] = mapped_column(Money)
     cost_krw: Mapped[Decimal] = mapped_column(Money)
 
     sell_transaction: Mapped[Transaction] = relationship(back_populates="disposals")

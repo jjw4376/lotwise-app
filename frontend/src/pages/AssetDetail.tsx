@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, type Summary, type Trade } from "../api";
+import { api, ApiError, type PendingAction, type Summary, type Trade } from "../api";
 import { MethodCompare } from "../components/MethodCompare";
 import type { Picks } from "../picks";
 import { PriceLadder } from "../components/PriceLadder";
 import { SellSimulator } from "../components/SellSimulator";
 import { TradeForm } from "../components/TradeForm";
 import { TradeHistory } from "../components/TradeHistory";
-import { cleanNumber, direction, formatSignedPct, formatSignedWon, formatWon, toNum } from "../format";
+import { SplitNotice } from "../components/SplitNotice";
+import { cleanNumber, direction, formatSignedPct, formatSignedWon, formatWon, toNum, formatQty } from "../format";
 import { loadLadderSort, loadLive, loadPrice, saveLadderSort, saveLive, savePrice, type LadderSort } from "../settings";
 import { AssetSettings } from "../components/AssetSettings";
 import { MARKET_LABEL, quoteTime, useQuotes, useQuotesEnabled } from "../quotes";
@@ -58,6 +59,7 @@ export function AssetDetail() {
   // 인트로의 '예시로 둘러보기'는 이동할 때 guide 표시를 함께 넘겨 사용법 안내를 바로 연다 (사용자가 누른 경우만)
   const [guideOpen, setGuideOpen] = useState(() => (location.state as { guide?: boolean } | null)?.guide === true);
   const isDemo = useDemo();
+  const [pending, setPending] = useState<PendingAction[]>([]);
   // 탭은 주소의 ?tab=으로 시작하고 이후에는 화면 안에서만 바꾼다.
   // 탭을 바꿀 때 주소 기록을 고치지 않는다: 토스 뒤로가기는 바로 이전 화면으로 가고, history.replaceState가
   // 첫 화면의 종료 확인 창을 깨뜨린 사례가 있어서다 (앱인토스 개발자 커뮤니티).
@@ -93,9 +95,10 @@ export function AssetDetail() {
 
   const load = useCallback(async () => {
     try {
-      const { summary: s, trades: t } = await api.view(assetId, price || undefined);
+      const { summary: s, trades: t, pending_actions: pa } = await api.view(assetId, price || undefined);
       setSummary(s);
       setTrades(t);
+      setPending(pa ?? []);
       setError("");
       // 이미 다 팔린 LOT은 선택에서 뺀다
       setPicks((p) => {
@@ -174,7 +177,7 @@ export function AssetDetail() {
           </div>
         )}
         <div className="facts num">
-          <span>보유 <b>{summary.held_qty}주</b></span>
+          <span>보유 <b>{formatQty(summary.held_qty)}</b></span>
           {avg && <span>평균단가 <b>{formatWon(avg)}</b></span>}
           {totalUnrealized !== null && summary.held_qty > 0 && (
             <span>
@@ -226,7 +229,9 @@ export function AssetDetail() {
         </p> : <p className="quote-line">입력한 현재가 기준으로 계산합니다.</p>}
       </header>
 
-      <SummaryCard summary={summary} />
+      {!isDemo && <SplitNotice assetId={assetId} actions={pending} onChanged={load} />}
+
+      <SummaryCard summary={summary} year={year} />
 
       <div className="tabs asset-tabs" role="tablist" aria-label="종목 화면" data-guide="asset-tabs">
         <button type="button" role="tab" aria-selected={tab === "lots"} onClick={() => setTab("lots")}>매수분</button>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError, type Asset, type Summary } from "../api";
-import { direction, formatSignedPct, formatSignedWon, formatWon } from "../format";
+import { direction, formatSignedPct, formatSignedWon, formatWon, formatQty } from "../format";
 import { useQuotes, useQuotesEnabled } from "../quotes";
 import { APP_NAME, loadLive, loadPrice } from "../settings";
 import { startDemo, useDemo } from "../demo/useDemo";
@@ -74,7 +74,7 @@ export function AssetList() {
                     <span className="nm">{a.name}</span>
                     {s && (
                       <span className="meta num">
-                        보유 {s.held_qty}주
+                        보유 {formatQty(s.held_qty)}
                         {b && b.gain_count > 0 && <> · <span className="rise">이익인 매수분 {b.gain_count}개</span></>}
                         {s.held_qty > 0 && !b && " · 현재가를 넣으면 매수분 손익이 보입니다"}
                       </span>
@@ -94,6 +94,11 @@ export function AssetList() {
                         <span className={direction(s.moving_average.unrealized_krw)}>
                           {formatSignedWon(s.moving_average.unrealized_krw)}
                         </span>
+                      </>
+                    ) : s && s.held_qty > 0 ? (
+                      <>
+                        <small className="muted">보유 원가</small>
+                        <span>{formatWon(s.moving_average.remaining_cost_krw)}</span>
                       </>
                     ) : null}
                   </span>

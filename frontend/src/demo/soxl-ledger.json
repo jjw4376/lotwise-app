@@ -22,7 +22,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 2,
@@ -43,7 +46,10 @@
      "buy_id": 1,
      "quantity": 2
     }
-   ]
+   ],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 3,
@@ -64,7 +70,10 @@
      "buy_id": 1,
      "quantity": 2
     }
-   ]
+   ],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 4,
@@ -80,7 +89,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 5,
@@ -96,7 +108,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 6,
@@ -112,7 +127,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 7,
@@ -128,7 +146,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 8,
@@ -144,7 +165,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 9,
@@ -160,7 +184,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 10,
@@ -176,7 +203,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 11,
@@ -192,7 +222,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 12,
@@ -208,7 +241,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 13,
@@ -224,7 +260,10 @@
    "settled_usd": null,
    "source": "toss_pdf",
    "status": "active",
-   "picks": []
+   "picks": [],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   },
   {
    "id": 14,
@@ -245,7 +284,10 @@
      "buy_id": 13,
      "quantity": 6
     }
-   ]
+   ],
+   "split_from": null,
+   "split_to": null,
+   "action_id": null
   }
  ]
 }

@@ -54,6 +54,30 @@ export function cleanNumber(input: string): string {
   return dot < 0 ? s : s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "");
 }
 
+const qty = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 6 });
+
+/** 수량은 소수 6자리까지 쓴다 (소수점 거래, 병합 뒤 자투리). 더하고 뺀 뒤 0.1+0.2 같은 오차를 없앤다. */
+export function roundQty(n: number): number {
+  return Math.round(n * 1e6) / 1e6;
+}
+
+/** 3 → "3주", 2.5 → "2.5주", 1234.333333 → "1,234.333333주" */
+export function formatQty(v: string | number | null | undefined): string {
+  return `${qty.format(roundQty(toNum(v)))}주`;
+}
+
+/** 분할·병합 이름: 1주 → 2주는 분할, 10주 → 1주는 병합 */
+export function splitLabel(from: number, to: number): string {
+  return to > from ? "분할" : "병합";
+}
+
+/** 수량 칸: 숫자와 소수점 하나, 소수 여섯째 자리까지만 남긴다. */
+export function cleanQuantity(input: string): string {
+  const s = cleanNumber(input);
+  const dot = s.indexOf(".");
+  return dot < 0 ? s : s.slice(0, dot + 7);
+}
+
 /** 주식 수처럼 정수만 받는 칸. 소수점 뒤는 버리고 숫자만 남긴다 ("1.5" → "1", 15가 되지 않게). */
 export function cleanInteger(input: string): string {
   return input.split(".")[0].replace(/\D/g, "");

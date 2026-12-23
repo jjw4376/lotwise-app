@@ -65,6 +65,10 @@ export function MePage() {
           국내시장 복귀계좌(RIA) 감면은 반영하지 않습니다. 세법 기준 확인일 {TAX_RULES_CHECKED}.
         </p>
         <Link to="/privacy" className="row-link">개인정보 처리 안내 <span aria-hidden>›</span></Link>
+        {/* 시험판 빌드(VITE_OCR_LAB=1)에만 있는 입구. 미니앱에는 주소창이 없어 여기서 들어간다 */}
+        {import.meta.env.VITE_OCR_LAB === "1" && (
+          <Link to="/lab/ocr" className="row-link">글자 인식 시험판 <span aria-hidden>›</span></Link>
+        )}
       </section>
 
       <DemoEntry />

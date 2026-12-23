@@ -36,4 +36,10 @@ describe("숫자 입력 정리", () => {
     expect(positiveOrEmpty("")).toBe("");
     expect(positiveOrEmpty("75000")).toBe("75000");
   });
+  it("서버가 한국어로 쓴 검사 문구는 그대로 보여준다", () => {
+    expect(describeError([{ type: "value_error", loc: ["body", "trade"], msg: "Value error, 수량은 0보다 커야 합니다" }]))
+      .toBe("수량은 0보다 커야 합니다");
+    expect(describeError([{ type: "less_than_equal", loc: ["body", "trade", "split_from"] }]))
+      .toBe("바뀌기 전 주식 수: 값이 너무 큽니다.");
+  });
 });

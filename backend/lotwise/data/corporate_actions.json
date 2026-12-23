@@ -1,0 +1,4 @@
+{
+ "about": "주식 분할·병합 공용 목록. 운영자가 공시를 확인한 항목만 넣는다. 형식은 lotwise/corporate_actions.py, 규칙은 docs/CALCULATION_RULES.md 8절.",
+ "actions": []
+}

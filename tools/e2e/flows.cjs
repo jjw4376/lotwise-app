@@ -57,6 +57,13 @@ async function settle(p, ms = 400) { await p.waitForLoadState("networkidle").cat
     expectTrue(before !== after, "요약이 바뀌지 않음");
     await p.fill("#price", "75000"); await settle(p, 1200);
   });
+  await step(p, "A3-1 현재가를 비워도 보유 원가와 올해 실현손익이 보인다", async () => {
+    await p.fill("#price", ""); await settle(p, 1200);
+    const card = await p.locator(".summary-card").innerText();
+    expectTrue(card.includes("현재가 없이 계산한 값") && card.includes("보유 원가") && card.includes("실현손익"), "원가 카드 아님: " + card);
+    await p.fill("#price", "75000"); await settle(p, 1200);
+    expectTrue((await p.locator(".summary-card").innerText()).includes("이익인 매수분"), "현재가를 다시 넣어도 매수분 요약이 안 돌아옴");
+  });
   await step(p, "A4 정렬 버튼(단가 순/산 날짜 순)", async () => {
     await p.getByRole("button", { name: "산 날짜 순" }).click();
     const d = await p.locator(".rung-head").allInnerTexts();

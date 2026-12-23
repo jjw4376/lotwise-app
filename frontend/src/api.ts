@@ -74,7 +74,7 @@ export interface Lot {
 
 export interface Trade {
   id: number;
-  side: "BUY" | "SELL";
+  side: "BUY" | "SELL" | "SPLIT"; // SPLIT: 주식 분할·병합 (수량·금액 0, split_from주 → split_to주)
   settle_date: string;
   quantity: number;
   settled_krw: Money;
@@ -85,6 +85,23 @@ export interface Trade {
   lot_id: number | null;
   disposals: { lot_id: number; quantity: number; cost_krw: Money }[];
   realized_krw: Money | null;
+  split_from?: number | null;
+  split_to?: number | null;
+  action_id?: string | null;
+  held_before?: number | null; // 분할·병합 바로 전 보유 수량
+  held_after?: number | null;
+}
+
+/** 운영자가 확인한 공용 분할·병합 목록 중 이 종목에 아직 반영하지 않은 항목. */
+export interface PendingAction {
+  id: string;
+  ticker: string;
+  effective_date: string;
+  split_from: number;
+  split_to: number;
+  source: string;
+  held_before: number;
+  held_after: number;
 }
 
 export interface MethodView {
@@ -115,13 +132,19 @@ export interface Summary {
 }
 
 export interface TradeInput {
-  side: "BUY" | "SELL";
+  side: "BUY" | "SELL" | "SPLIT";
   settle_date: string;
-  quantity: number;
-  settled_krw: string;
+  quantity?: number;
+  settled_krw?: string;
+  split_from?: number;
+  split_to?: number;
+  action_id?: string;
+  status?: "active" | "cancelled";
   fee_krw?: string;
   tax_krw?: string;
   lot_picks?: LotPick[] | null;
+  /** 거래를 어디서 가져왔는지. 빼면 서버가 "manual"로 기록한다 (캡처에서 읽은 거래는 "toss_capture") */
+  source?: string;
 }
 
 export interface TaxView {
@@ -255,16 +278,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const FIELD_LABELS: Record<string, string> = {
   settled_krw: "정산금액", quantity: "수량", settle_date: "결제일", price_krw: "가격",
   fee_krw: "수수료", tax_krw: "제세금", ticker: "티커", name: "이름", fee_rate: "수수료율",
+  split_from: "바뀌기 전 주식 수", split_to: "바뀐 뒤 주식 수",
 };
 
 /** 서버의 입력 검사 오류(영어)를 화면에 보일 한국어 문장으로 바꾼다. */
 export function describeError(detail: unknown): string {
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail) && detail.length) {
-    const first = detail[0] as { loc?: unknown[]; type?: string };
+    const first = detail[0] as { loc?: unknown[]; type?: string; msg?: string };
     const key = String(first.loc?.slice(-1)[0] ?? "");
     const label = FIELD_LABELS[key] ?? "입력값";
     switch (first.type) {
+      case "value_error": // 서버가 한국어로 쓴 검사 문구 (예: 수량은 소수 여섯째 자리까지만…)
+        return String(first.msg ?? "").replace(/^Value error, /, "") || `${label}을(를) 확인하고 다시 입력하세요.`;
+      case "less_than_equal":
+        return `${label}: 값이 너무 큽니다.`;
+      case "decimal_max_digits":
+        return `${label}: 자릿수가 너무 많습니다.`;
       case "greater_than":
       case "greater_than_equal":
         return `${label}: 0보다 큰 값을 입력하세요.`;
@@ -299,6 +329,7 @@ const post = <T,>(path: string, body: unknown) =>
 export interface AssetView {
   summary: Summary;
   trades: Trade[];
+  pending_actions?: PendingAction[]; // 예전 서버는 보내지 않는다
 }
 
 export interface ImportResult {

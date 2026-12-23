@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
 import { HashRouter, Route, Routes, useLocation } from "react-router-dom";
 import { server, wakeServer } from "./api";
 import { DemoBanner } from "./components/DemoBanner";
@@ -9,6 +9,14 @@ import { AssetList } from "./pages/AssetList";
 import { MePage } from "./pages/MePage";
 import { PrivacyPage } from "./pages/PrivacyPage";
 import { TaxPage } from "./pages/TaxPage";
+
+// 글자 인식 시험판: VITE_OCR_LAB=1로 빌드했을 때만 경로와 코드가 들어간다
+const OcrLab = import.meta.env.VITE_OCR_LAB === "1"
+  ? lazy(() => import("./lab/OcrLab").then((m) => ({ default: m.OcrLab })))
+  : null;
+const HistoryLab = import.meta.env.VITE_OCR_LAB === "1"
+  ? lazy(() => import("./lab/HistoryLab").then((m) => ({ default: m.HistoryLab })))
+  : null;
 
 // 앱인토스 WebView와 정적 호스팅 모두에서 새로고침이 동작하도록 HashRouter를 쓴다.
 // 이동은 하단 탭 3개(내 종목 · 올해 세금 · 내 정보)로 하고, 뒤로가기는 앱인토스 네비게이션 바에 맡긴다.
@@ -29,6 +37,8 @@ export default function App() {
         <Route path="/tax" element={<TaxPage />} />
         <Route path="/me" element={<MePage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
+        {OcrLab && <Route path="/lab/ocr" element={<Suspense fallback={null}><OcrLab /></Suspense>} />}
+        {HistoryLab && <Route path="/lab/history" element={<Suspense fallback={null}><HistoryLab /></Suspense>} />}
       </Routes>
       <TabBar />
     </HashRouter>

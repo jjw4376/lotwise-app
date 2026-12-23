@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from . import importer, ledger, privacy, quotes, schemas, services, tax
+from . import corporate_actions, importer, ledger, privacy, quotes, schemas, services, tax
 from .ratelimit import RateLimit
 from .toss_pdf import MAX_BYTES, StatementError, parse_statement
 from .db import get_session
@@ -122,7 +122,8 @@ def record_trade(asset_id: int, data: schemas.TradeIn, s: SessionDep):
 @db_api.get("/assets/{asset_id}/trades", response_model=list[schemas.TradeOut])
 def list_trades(asset_id: int, s: SessionDep, include_cancelled: bool = False):
     asset = services.get_asset(s, asset_id)
-    return [services.trade_out(t) for t in services.list_transactions(s, asset, include_cancelled)]
+    splits = services.replay(s, asset).splits
+    return [services.trade_out(t, splits) for t in services.list_transactions(s, asset, include_cancelled)]
 
 
 @db_api.post("/trades/{tx_id}/cancel", response_model=schemas.TradeOut)
@@ -212,6 +213,8 @@ class CalcView(BaseModel):
 class CalcViewOut(BaseModel):
     summary: schemas.SummaryOut
     trades: list[schemas.TradeOut]
+    pending_actions: list[corporate_actions.PendingAction] = Field(
+        default_factory=list, description="이 종목에 아직 반영하지 않은 공용 분할·병합 항목")
 
 
 class CalcTrade(BaseModel):
@@ -265,10 +268,20 @@ def calc_view(data: CalcView):
     """종목 화면에 필요한 값: 매수분, 세 기준 손익, 요약 카드, 거래 원장."""
     with ledger.opened(data.ledger) as (s, asset):
         txs = services.list_transactions(s, asset, include_cancelled=True)
+        splits = services.replay(s, asset).splits
         return CalcViewOut(
             summary=services.summary(s, asset, data.price_krw),
-            trades=[services.trade_out(t) for t in txs],
+            trades=[services.trade_out(t, splits) for t in txs],
+            pending_actions=corporate_actions.pending(s, asset),
         )
+
+
+@calc.get("/corporate-actions", response_model=list[corporate_actions.CorporateAction])
+def calc_corporate_actions(
+    ticker: Annotated[str, Query(min_length=1, max_length=15, description="티커 (예: SOXL)")],
+):
+    """운영자가 확인한 주식 분할·병합 목록 중 이 종목 항목. 사용자 거래와 상관없는 공개 정보다."""
+    return corporate_actions.for_ticker(ticker.strip())
 
 
 @calc.post("/trades", response_model=CalcTradeOut)

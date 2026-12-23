@@ -19,20 +19,21 @@ from .models import Side, Trade
 from .orm import Asset
 from .services import (
     Conflict, ServiceError, _add_trade, _check_timeline, active_transactions,
-    latest_first_picks, to_engine_trade,
+    latest_first_picks, rebuild_lots, to_engine_trade,
 )
 from .toss_pdf import Statement
 
 Key = tuple
 
 
-def _key(settle_date, side: str, quantity: int, settled_krw: Decimal) -> Key:
-    return (settle_date, side, quantity, Decimal(settled_krw).normalize())
+def _key(settle_date, side: str, quantity, settled_krw: Decimal) -> Key:
+    return (settle_date, side, Decimal(quantity).normalize(), Decimal(settled_krw).normalize())
 
 
 def _existing_keys(s: Session, asset: Asset) -> Counter:
     return Counter(
-        _key(t.settle_date, t.side, t.quantity, t.settled_krw) for t in active_transactions(s, asset)
+        _key(t.settle_date, t.side, t.quantity, t.settled_krw)
+        for t in active_transactions(s, asset) if t.side != "SPLIT"
     )
 
 
@@ -82,7 +83,8 @@ def preview(s: Session, asset: Asset, stmt: Statement) -> schemas.ImportPreviewO
     problem = None
     combined = [to_engine_trade(t) for t in existing] + [_row_trade(r) for r in new_rows]
     try:
-        run_moving_average(sorted(combined, key=lambda t: t.settle_date))
+        # 같은 날이면 매수·매도 먼저, 분할·병합은 그 뒤 (services.event_order와 같은 순서)
+        run_moving_average(sorted(combined, key=lambda t: (t.settle_date, t.side is Side.SPLIT)))
     except OversellError:
         problem = (
             "가진 수량보다 많이 판 기록이 생겨 반영할 수 없습니다. "
@@ -123,7 +125,8 @@ def commit(s: Session, asset: Asset, data: schemas.ImportIn) -> schemas.ImportOu
                 settled_krw=r.settled_krw, gross_krw=r.gross_krw, fee_krw=r.fee_krw,
                 tax_krw=r.tax_krw, fx_rate=r.fx_rate, gross_usd=r.gross_usd,
                 settled_usd=r.settled_usd, source="toss_pdf", lot_picks=picks,
-            ))
+            ), rebuild=False)
+        rebuild_lots(s, asset)
         _check_timeline(s, asset)
         s.commit()
     except Exception:

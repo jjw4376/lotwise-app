@@ -1,7 +1,7 @@
 import type { Lot } from "../api";
 import {
   direction, formatDate, formatSignedPct, formatSignedWon, formatWon, ladderRange, position,
-  toNum,
+  formatQty, toNum,
 } from "../format";
 import type { Picks } from "../picks";
 import type { LadderSort } from "../settings";
@@ -61,10 +61,10 @@ export function PriceLadder({ lots, price, picks, onToggle, sort = "cost" }: Pro
               title="눌러서 미리 계산에 담기"
             >
               <span className="rung-head">
-                <b>{formatDate(lot.acquired)}</b> 매수 · {lot.remaining_qty}주
-                {lot.remaining_qty !== lot.original_qty && ` (처음 ${lot.original_qty}주)`}
+                <b>{formatDate(lot.acquired)}</b> 매수 · {formatQty(lot.remaining_qty)}
+                {lot.remaining_qty !== lot.original_qty && ` (처음 ${formatQty(lot.original_qty)})`}
                 {" · "}<span className="num">단가 {formatWon(cost)}</span>
-                {picked > 0 && <span className="picked">{picked}주 담음</span>}
+                {picked > 0 && <span className="picked">{formatQty(picked)} 담음</span>}
               </span>
               <span className="rung-track" aria-hidden>
                 <span className="rung-bar" style={{ left: `${left}%`, width: `${width}%` }} />

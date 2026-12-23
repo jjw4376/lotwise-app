@@ -6,16 +6,18 @@
 
 - 매수분(LOT) id = 그 매수 거래의 id. 기기에는 매도 배분이 "매수 거래 id + 수량"으로 저장된다.
 - 불러온 원장이 규칙에 맞지 않으면(수량 초과, 없는 매수분 등) 400으로 거절한다.
+- 주식 분할·병합은 side="SPLIT" 거래로 남는다. 매수분 수량은 저장하지 않고 불러올 때마다
+  거래를 날짜 순으로 다시 따라가 구한다 (services.rebuild_lots).
 """
 from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, PositiveInt
+from pydantic import BaseModel, Field, PositiveInt, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -23,7 +25,7 @@ from sqlalchemy.pool import StaticPool
 from . import schemas
 from .db import make_engine
 from .orm import Asset, Base, Lot, LotDisposal, Transaction
-from .services import MONEY_SCALE, ServiceError, _check_timeline
+from .services import ServiceError, _check_timeline, rebuild_lots
 
 MAX_TRADES = 5000  # 원장 하나에 담을 수 있는 거래 수 (과도한 요청 방지)
 
@@ -39,15 +41,15 @@ class LedgerAsset(BaseModel):
 
 class LedgerPick(BaseModel):
     buy_id: int = Field(description="매도한 매수분 = 그 매수 거래의 id")
-    quantity: PositiveInt
+    quantity: schemas.PositiveQty = Field(description="매도한 날 단위의 수량")
 
 
 class LedgerTrade(BaseModel):
     id: PositiveInt
-    side: Literal["BUY", "SELL"]
+    side: Literal["BUY", "SELL", "SPLIT"]
     settle_date: date
-    quantity: PositiveInt
-    settled_krw: Decimal = Field(gt=0)
+    quantity: schemas.Qty = Decimal(0)
+    settled_krw: Decimal = Field(default=Decimal(0), ge=0)
     gross_krw: Decimal | None = None
     fee_krw: Decimal = Decimal(0)
     tax_krw: Decimal = Decimal(0)
@@ -57,6 +59,23 @@ class LedgerTrade(BaseModel):
     source: str = "manual"
     status: Literal["active", "cancelled"] = "active"
     picks: list[LedgerPick] = Field(default_factory=list, description="매도일 때만: 어느 매수분을 몇 주 팔았는지")
+    split_from: int | None = Field(None, ge=1, le=schemas.MAX_SPLIT_RATIO)
+    split_to: int | None = Field(None, ge=1, le=schemas.MAX_SPLIT_RATIO)
+    action_id: str | None = Field(None, max_length=40)
+
+    @model_validator(mode="after")
+    def _by_side(self):
+        if self.side == "SPLIT":
+            if not self.split_from or not self.split_to or self.split_from == self.split_to:
+                raise ValueError(f"분할·병합 거래 {self.id}의 비율이 올바르지 않습니다")
+            if self.quantity or self.settled_krw or self.picks:
+                raise ValueError(f"분할·병합 거래 {self.id}에 수량·금액이 들어 있습니다")
+        else:
+            if self.split_from or self.split_to or self.action_id:
+                raise ValueError(f"거래 {self.id}에 분할·병합 항목이 들어 있습니다")
+            if self.quantity <= 0 or self.settled_krw <= 0:
+                raise ValueError(f"거래 {self.id}의 수량이나 정산금액이 0입니다")
+        return self
 
 
 class Ledger(BaseModel):
@@ -78,6 +97,12 @@ def _insert(s: Session, ledger: Ledger, offset: int = 0) -> Asset:
     if len({t.id for t in trades}) != len(trades):
         raise LedgerError("저장된 거래 기록에 같은 번호가 두 번 있습니다.")
 
+    split_days = [t.settle_date for t in trades if t.side == "SPLIT" and t.status == "active"]
+    if len(set(split_days)) != len(split_days):
+        raise LedgerError("같은 날짜에 분할·병합 기록이 두 개 있습니다.")
+    action_ids = [t.action_id for t in trades if t.action_id]
+    if len(set(action_ids)) != len(action_ids):
+        raise LedgerError("같은 분할·병합 안내가 두 번 기록되어 있습니다.")
     lots: dict[int, Lot] = {}
     for t in trades:
         fields = t.model_dump(exclude={"id", "picks"})
@@ -87,37 +112,31 @@ def _insert(s: Session, ledger: Ledger, offset: int = 0) -> Asset:
         if t.side == "BUY":
             lot = Lot(
                 id=t.id + offset, asset_id=asset.id, buy_transaction_id=t.id + offset,
-                acquired=t.settle_date, original_qty=t.quantity,
-                remaining_qty=t.quantity if t.status == "active" else 0, cost_krw=t.settled_krw,
+                acquired=t.settle_date, original_qty=t.quantity, remaining_qty=t.quantity,
+                cost_krw=t.settled_krw,
             )
             s.add(lot)
             lots[t.id] = lot
     s.flush()
 
-    by_id = {t.id: t for t in trades}
     for t in trades:
         if t.side != "SELL":
             if t.picks:
                 raise LedgerError("매수 거래에는 매도 배분이 있을 수 없습니다.")
             continue
-        if t.status == "active" and sum(p.quantity for p in t.picks) != t.quantity:
+        if t.status == "active" and sum((p.quantity for p in t.picks), Decimal(0)) != t.quantity:
             raise LedgerError(f"매도 거래 {t.id}의 배분 수량이 매도 수량과 다릅니다.")
         for p in t.picks:
             lot = lots.get(p.buy_id)
             if lot is None:
                 raise LedgerError(f"매도 거래 {t.id}가 없는 매수분 {p.buy_id}를 가리킵니다.")
-            s.add(LotDisposal(
-                sell_transaction_id=t.id + offset, lot_id=lot.id, quantity=p.quantity,
-                cost_krw=(lot.unit_cost * p.quantity).quantize(MONEY_SCALE, ROUND_HALF_UP),
-            ))
-            if t.status == "active":
-                buy = by_id[p.buy_id]
-                if buy.status != "active" or buy.settle_date > t.settle_date:
-                    raise LedgerError(f"매도 거래 {t.id}가 그 날짜에 팔 수 없는 매수분 {p.buy_id}를 가리킵니다.")
-                lot.remaining_qty -= p.quantity
-                if lot.remaining_qty < 0:
-                    raise LedgerError(f"매수분 {p.buy_id}에서 산 수량보다 많이 팔았습니다.")
-    s.flush()
+            s.add(LotDisposal(sell_transaction_id=t.id + offset, lot_id=lot.id, quantity=p.quantity,
+                              cost_krw=Decimal(0)))
+    # 매수분 수량과 매도 원가는 거래를 날짜 순으로 따라가며 채운다 (분할·병합 반영, 초과 매도 확인)
+    try:
+        rebuild_lots(s, asset)
+    except ServiceError as e:
+        raise LedgerError(str(e))
     return asset
 
 
@@ -175,6 +194,7 @@ def export(s: Session, asset: Asset) -> Ledger:
             settled_krw=tx.settled_krw, gross_krw=tx.gross_krw, fee_krw=tx.fee_krw, tax_krw=tx.tax_krw,
             fx_rate=tx.fx_rate, gross_usd=tx.gross_usd, settled_usd=tx.settled_usd,
             source=tx.source, status=tx.status, picks=picks,
+            split_from=tx.split_from, split_to=tx.split_to, action_id=tx.action_id,
         ))
     return Ledger(
         asset=LedgerAsset(id=asset.id, ticker=asset.ticker, name=asset.name, market=asset.market,
