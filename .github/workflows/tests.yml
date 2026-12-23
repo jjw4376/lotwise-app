@@ -1,0 +1,45 @@
+name: tests
+
+# main에 올라오면 실행된다. Render는 이 검사가 통과해야 계산 서버를 배포한다 (render.yaml autoDeployTrigger).
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"  # 공개 서버(render.yaml PYTHON_VERSION)와 같게
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q -W error  # 경고도 실패로 본다 (CLAUDE.md)
+      # 서버에 설치하는 목록만으로 계산 서버가 뜨는지 따로 확인한다
+      - name: 실행용 목록만으로 시작 확인
+        run: |
+          python -m venv /tmp/run && /tmp/run/bin/pip install -q -r requirements.txt
+          /tmp/run/bin/python -c "from lotwise.api import app; print('ok', len(app.routes))"
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc -b
+      - run: npx eslint .
+      - run: npm test
+      - run: npm run build

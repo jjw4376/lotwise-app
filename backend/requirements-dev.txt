@@ -1,0 +1,6 @@
+# 개발·테스트용. 내 PC와 GitHub 자동 검사에서 설치한다: pip install -r requirements-dev.txt
+-r requirements.txt
+pytest>=8
+httpx2>=2.0  # 테스트 클라이언트. 최신 starlette는 httpx 대신 httpx2를 쓴다
+reportlab>=4.0  # 테스트용 가짜 거래내역서 PDF 만들기
+alembic>=1.13  # 개발용 DB API의 마이그레이션

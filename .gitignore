@@ -1,0 +1,42 @@
+# ── 실제 거래 데이터 (절대 커밋 금지) ──
+private/
+_private/
+*.pdf
+!docs/**/*.pdf
+
+# ── Python ──
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# ── 데이터베이스 ──
+*.db
+*.sqlite3
+
+# ── Node / 프론트엔드 ──
+node_modules/
+dist/
+.vite/
+*.local
+
+# ── 환경 변수 ──
+.env
+.env.*
+!.env.*.example
+!.env.example
+
+# ── OS / 에디터 ──
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# ── 앱인토스 빌드 결과물 ──
+*.ait

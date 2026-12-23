@@ -1,0 +1,32 @@
+# Render 배포 설정 (Blueprint). 계산 서버만 올린다. 화면(미니앱)은 앱인토스가 호스팅한다.
+# Render 대시보드 → New → Blueprint → 이 저장소를 고르면 아래대로 만들어진다.
+services:
+  - type: web
+    name: lotwise-calc
+    runtime: python
+    region: singapore          # 한국과 가장 가까운 지역
+    plan: free                 # 시험용. 15분 동안 요청이 없으면 잠들고 깨는 데 약 1분 걸린다. 출시 전 starter로 올린다
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # --proxy-headers: Render 프록시 뒤에서 실제 사용자 IP로 요청 한도를 센다
+    # --no-access-log: 요청마다 남는 IP·경로 기록을 끈다 (D19, 개인정보 최소화). 오류는 그대로 남는다
+    startCommand: uvicorn lotwise.api:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*" --no-access-log
+    healthCheckPath: /health
+    # main에 올라온 커밋의 GitHub 자동 검사(.github/workflows/tests.yml)가 통과했을 때만 배포한다
+    autoDeployTrigger: checksPass
+    buildFilter:               # 서버와 상관없는 변경(화면·문서)으로는 다시 배포하지 않는다
+      paths:
+        - backend/**
+        - render.yaml
+      ignoredPaths:
+        - backend/tests/**
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: LOTWISE_HIDE_DOCS   # 공개 서버에서는 API 문서 화면을 끈다
+        value: "1"
+      - key: LOTWISE_RATE_PER_MIN
+        value: "120"
+      # 앱인토스 미니앱 Origin (SDK 3.1.1 이상). 앞의 lotwise는 콘솔에 등록한 앱 이름으로 바꾼다
+      - key: LOTWISE_CORS_ORIGINS
+        value: https://lotwise.apps.tossmini.com,https://lotwise.private-apps.tossmini.com
